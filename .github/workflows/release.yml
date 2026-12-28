@@ -2,14 +2,14 @@ name: FrameSnap Release
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/framesnap-1.1.0]
     paths: [VERSION]
 
 permissions:
   contents: read
 
 concurrency:
-  group: framesnap-release
+  group: framesnap-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

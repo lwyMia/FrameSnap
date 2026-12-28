@@ -12,8 +12,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("FrameSnap")]
 [assembly: AssemblyProduct("FrameSnap")]
-[assembly: AssemblyVersion("1.0.2.0")]
-[assembly: AssemblyFileVersion("1.0.2.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace FrameSnap {
     static class Program {
@@ -43,7 +43,7 @@ namespace FrameSnap {
     sealed class CaptureCard : Button {
         readonly bool gif;
         bool hover;
-        public bool Registered;
+        public string ShortcutLabel="";
         public CaptureCard(bool gifMode) {
             gif = gifMode;
             AccessibleName = gif ? "录制 GIF" : "区域截图";
@@ -76,7 +76,7 @@ namespace FrameSnap {
             }
             using(Font title = new Font("Microsoft YaHei UI",17*s,FontStyle.Bold,GraphicsUnit.Pixel))
             using(Font small = new Font("Microsoft YaHei UI",12*s,FontStyle.Regular,GraphicsUnit.Pixel)) {
-                TextRenderer.DrawText(g,Registered ? "Ctrl + Shift + "+(gif?"G":"A") : "快捷键已占用",
+                TextRenderer.DrawText(g,ShortcutLabel,
                     small,new Rectangle(0,(int)(15*s),Width-(int)(13*s),(int)(26*s)),ink,
                     TextFormatFlags.VerticalCenter|TextFormatFlags.Right);
                 TextRenderer.DrawText(g,AccessibleName,title,new Point((int)(14*s),(int)(54*s)),Color.FromArgb(27,31,53));
@@ -103,14 +103,16 @@ namespace FrameSnap {
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameSnap","settings.txt");
         string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"FrameSnap");
         string last;
-        bool quitting,restore;
+        bool quitting,restore,quick,ready;
+        Preferences preferences;
+        readonly Shortcut[] shortcuts={new Shortcut(1,Keys.A),new Shortcut(2,Keys.G)};
         ManualResetEventSlim stop;
         RecordUI controls;
         Stopwatch clock;
 
         public Home() {
             SuspendLayout();
-            Text="帧取 · FrameSnap 1.0.2";
+            Text="帧取 · FrameSnap 1.1.0";
             Font=new Font("Microsoft YaHei UI",9);
             Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedSingle;
@@ -118,7 +120,8 @@ namespace FrameSnap {
             AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
             Add(new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom},24,20,36,36);
             Add(new Label{Text="帧取",Font=new Font(Font.FontFamily,16,FontStyle.Bold)},70,20,71,38);
-            Add(new Label{Text="FrameSnap",ForeColor=Color.DimGray},140,30,135,25);
+            Add(new Label{Text="FrameSnap",ForeColor=Color.DimGray},140,30,112,25);
+            SetButton(new Button(),"设置",255,21,80,33,delegate { Settings(); });
             SetButton(new Button(),"打开目录",344,21,104,33,delegate { OpenFolder(); });
             Add(png,24,74,206,121); Add(gif,242,74,206,121);
             png.Click+=delegate { Start(false); }; gif.Click+=delegate { Start(true); };
@@ -130,7 +133,7 @@ namespace FrameSnap {
             SetButton(copy,"复制",310,247,65,31,delegate { CopyLast(); });
             SetButton(reveal,"查看",383,247,65,31,delegate { Reveal(); });
             copy.Enabled=reveal.Enabled=false;
-            LoadSettings();
+            LoadSettings(); ready=true; if(IsHandleCreated) RegisterAll();
             pointer.CheckedChanged+=delegate { SaveSettings(); };
             location.Text=folder; location.AutoEllipsis=true; location.ForeColor=Color.DimGray;
             location.TextAlign=ContentAlignment.MiddleLeft; Add(location,24,289,306,32);
@@ -140,6 +143,7 @@ namespace FrameSnap {
             menu.Items.Add("打开帧取",null,delegate {ShowHome();});
             menu.Items.Add("区域截图",null,delegate {Start(false);});
             menu.Items.Add("录制 / 停止 GIF",null,delegate {ToggleGif();});
+            menu.Items.Add("设置",null,delegate { ShowHome(); Settings(); });
             menu.Items.Add("打开保存位置",null,delegate {OpenFolder();});
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出帧取",null,delegate {
@@ -166,6 +170,16 @@ namespace FrameSnap {
             try {
                 if(!File.Exists(config)) return;
                 string[] lines=File.ReadAllLines(config);
+                if(lines.Length>=7) {
+                    int c,sz;
+                    if(int.TryParse(lines[5],out c) && c>=0 && c<6) Selection.LastColor=c;
+                    if(int.TryParse(lines[6],out sz) && sz>=10 && sz<=144) Selection.LastFont=sz;
+                }
+                if(lines.Length>=5) {
+                    quick=lines[2]=="1";
+                    shortcuts[0].Load(lines[3]); shortcuts[1].Load(lines[4]);
+                    if(shortcuts[0].Value==shortcuts[1].Value) shortcuts[1].Value=Keys.None;
+                }
                 if(lines.Length>=2 && Path.IsPathRooted(lines[0])) {folder=lines[0]; pointer.Checked=lines[1]=="1";}
             } catch(IOException) {message.Text="设置读取失败，使用默认值";}
             catch(UnauthorizedAccessException) {message.Text="无法读取设置，使用默认值";}
@@ -173,7 +187,9 @@ namespace FrameSnap {
         void SaveSettings() {
             try {
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
-                File.WriteAllLines(config,new string[]{folder,pointer.Checked?"1":"0"});
+                File.WriteAllLines(config,new string[]{folder,pointer.Checked?"1":"0",quick?"1":"0",
+                    ((int)shortcuts[0].Value).ToString(),((int)shortcuts[1].Value).ToString(),
+                    Selection.LastColor.ToString(),Selection.LastFont.ToString()});
             } catch(Exception ex) { Warn(ex); }
         }
         void ChangeFolder() {
@@ -193,18 +209,55 @@ namespace FrameSnap {
         void Notify(string note) { tray.ShowBalloonTip(1800,"帧取",note,ToolTipIcon.Info); }
         void Warn(Exception ex) { MessageBox.Show(ex.Message,"帧取",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
         void ShowHome() { if(phase!=Phase.Idle) return; Show(); WindowState=FormWindowState.Normal; Activate(); }
+        void Settings() {
+            if(phase!=Phase.Idle || preferences!=null || !Enabled) return;
+            using(var dialog=new Preferences(shortcuts,quick,ChangeKey,delegate(bool v){ quick=v; SaveSettings(); })) {
+                preferences=dialog;
+                try { dialog.ShowDialog(this); } finally { preferences=null; }
+            }
+        }
+        bool Register(int id, Keys k) {
+            uint modifiers=0x4000;
+            if((k&Keys.Alt)!=0) modifiers|=1;
+            if((k&Keys.Control)!=0) modifiers|=2;
+            if((k&Keys.Shift)!=0) modifiers|=4;
+            return RegisterHotKey(Handle,id,modifiers,(uint)(k&Keys.KeyCode));
+        }
+        void RemoveKey(int id) { UnregisterHotKey(Handle,id); }
+        void RefreshKeys() {
+            png.ShortcutLabel=shortcuts[0].Label; gif.ShortcutLabel=shortcuts[1].Label;
+            png.Invalidate(); gif.Invalidate();
+        }
+        string ChangeKey(int i,Keys next) {
+            string failure=shortcuts[i].Change(next,shortcuts[1-i],Register,RemoveKey);
+            if(failure==null) { RefreshKeys(); SaveSettings(); message.Text="设置已更新"; }
+            return failure;
+        }
+        void RegisterAll() {
+            for(int i=0;i<2;i++) {
+                if(shortcuts[i].Change(shortcuts[i].Value,shortcuts[1-i],Register,RemoveKey)!=null)
+                    message.Text="快捷键不可用，请在设置中修改";
+            }
+            RefreshKeys();
+        }
         protected override void OnHandleCreated(EventArgs e) {
             base.OnHandleCreated(e);
-            png.Registered=RegisterHotKey(Handle,1,0x4006,(uint)Keys.A);
-            gif.Registered=RegisterHotKey(Handle,2,0x4006,(uint)Keys.G);
+            if(ready) RegisterAll();
         }
         protected override void OnHandleDestroyed(EventArgs e) {
-            UnregisterHotKey(Handle,1); UnregisterHotKey(Handle,2); base.OnHandleDestroyed(e);
+            foreach(Shortcut key in shortcuts) key.Release(RemoveKey);
+            base.OnHandleDestroyed(e);
         }
         protected override void OnShown(EventArgs e) { base.OnShown(e); tray.Visible=true; }
         protected override void WndProc(ref Message m) {
             if (m.Msg==WM_HOTKEY) {
-                if(m.WParam.ToInt32()==1) Start(false); else if(m.WParam.ToInt32()==2) ToggleGif();
+                int id=m.WParam.ToInt32();
+                for(int i=0;i<2;i++) if(id!=0 && id==shortcuts[i].Active) {
+                    if(preferences!=null) preferences.RegisteredKey(shortcuts[i].Value);
+                    else if(i==0) Start(false);
+                    else ToggleGif();
+                    break;
+                }
                 return;
             }
             if (m.Msg==0x007e && phase==Phase.Recording) Stop();
@@ -226,7 +279,7 @@ namespace FrameSnap {
         void ToggleGif() { if(phase==Phase.Recording) Stop(); else Start(true); }
         void ClearOverlays() { foreach(Selection s in overlays) s.Dispose(); overlays.Clear(); }
         async void Start(bool animate) {
-            if (phase!=Phase.Idle || !Enabled) return;
+            if (phase!=Phase.Idle || preferences!=null || !Enabled) return;
             phase=Phase.Starting; restore=Visible && WindowState!=FormWindowState.Minimized;
             Hide();
             try {
@@ -234,8 +287,9 @@ namespace FrameSnap {
                 if(IsDisposed) return;
                 Selection active=null;
                 foreach(Screen screen in Screen.AllScreens) {
-                    Selection s=new Selection(screen.Bounds,animate);
+                    Selection s=new Selection(screen.Bounds,animate,quick);
                     overlays.Add(s);
+                    s.Editing=delegate { foreach(Selection other in overlays) if(other!=s) other.Hide(); };
                     s.Done=delegate(Rectangle r,Bitmap b) { Selected(r,b,animate); };
                     if(screen.Bounds.Contains(Cursor.Position)) active=s;
                 }
@@ -266,6 +320,7 @@ namespace FrameSnap {
                     ResetRecording();
                 } else {
                     phase=Phase.Saving;
+                    if(!quick) SaveSettings();
                     await Task.Run(delegate {Media.SavePng(photo,path);});
                 }
                 if (IsDisposed) return;

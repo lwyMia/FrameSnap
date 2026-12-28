@@ -25,8 +25,11 @@ struct CaptureSource {
         config.colorSpaceName = CGColorSpace.sRGB
         return CaptureSource(filter: filter, config: config)
     }
+    func snapshot() async throws -> CGImage {
+        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
     func savePNG(to url: URL) async throws -> Data {
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let image = try await snapshot()
         let data = try pngData(image)
         try data.write(to: url, options: .withoutOverwriting)
         return data

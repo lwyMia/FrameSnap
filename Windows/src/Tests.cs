@@ -12,6 +12,7 @@ namespace FrameSnap {
             Console.WriteLine("PASS "+name);
         }
         public static void Run(string root) {
+            EditorTests.Run();
             Directory.CreateDirectory(root);
             string dir = Path.Combine(root,Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
@@ -52,7 +53,13 @@ namespace FrameSnap {
                             Check(BitConverter.ToUInt16(read.GetPropertyItem(0x5101).Value,0)==0,"loop forever");
                             byte[] delays=read.GetPropertyItem(0x5100).Value;
                             int ticks=0;
-                            for (int i=0;i<frames;i++) ticks+=BitConverter.ToInt32(delays,i*4);
+                            for (int i=0;i<frames;i++) {
+                                // Some decoders return just the active frame's delay.
+                                if(delays.Length==4) {
+                                    read.SelectActiveFrame(FrameDimension.Time,i);
+                                    ticks+=BitConverter.ToInt32(read.GetPropertyItem(0x5100).Value,0);
+                                } else ticks+=BitConverter.ToInt32(delays,i*4);
+                            }
                             Check(ticks==120,"GIF timing");
                             read.SelectActiveFrame(FrameDimension.Time,0);
                             Check(read.GetPixel(174,70).R>200,"first frame");
@@ -60,7 +67,10 @@ namespace FrameSnap {
                             if(length>1) Check(read.GetPixel(174,70).B>200,"final frame");
                         }
                         DataObject clip=Media.ClipboardItem(path);
-                        Check(clip.GetFileDropList()[0]==path && !clip.GetDataPresent(DataFormats.Bitmap,false),"GIF file drop");
+                        string[] files=clip.GetData(DataFormats.FileDrop,false) as string[];
+                        Check(files!=null && files.Length==1 && files[0]==path && !clip.GetDataPresent(DataFormats.Bitmap,false),"GIF file drop");
+                        if(Environment.OSVersion.Platform==PlatformID.Win32NT)
+                            Check(clip.GetFileDropList()[0]==path,"Windows file drop conversion");
                         foreach(string format in new string[]{"GIF","image/gif"}) {
                             MemoryStream stream=clip.GetData(format,false) as MemoryStream;
                             Check(stream!=null && stream.Length==new FileInfo(path).Length,"GIF raw bytes "+format);

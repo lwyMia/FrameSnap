@@ -1,39 +1,4 @@
 import SwiftUI
-import Carbon.HIToolbox
-
-final class HotKeys {
-    private var refs: [EventHotKeyRef] = []
-    private var handler: EventHandlerRef?
-    let action: (UInt32) -> Void
-    init(_ action: @escaping (UInt32) -> Void) { self.action = action }
-    func register() -> Set<UInt32> {
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, data in
-            guard let event, let data else { return OSStatus(eventNotHandledErr) }
-            var key = EventHotKeyID()
-            let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
-            guard result == noErr, key.signature == 0x46534E50 else { return OSStatus(eventNotHandledErr) }
-            Unmanaged<HotKeys>.fromOpaque(data).takeUnretainedValue().action(key.id)
-            return noErr
-        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        guard status == noErr else { return [] }
-        var registered = Set<UInt32>()
-        for (i, key) in [kVK_ANSI_A, kVK_ANSI_G].enumerated() {
-            let id = EventHotKeyID(signature: 0x46534E50, id: UInt32(i + 1))
-            var ref: EventHotKeyRef?
-            if RegisterEventHotKey(UInt32(key), UInt32(shiftKey | optionKey), id,
-                                   GetApplicationEventTarget(), 0, &ref) == noErr, let ref {
-                refs.append(ref); registered.insert(id.id)
-            }
-        }
-        return registered
-    }
-    deinit {
-        for ref in refs { UnregisterEventHotKey(ref) }
-        if let handler { RemoveEventHandler(handler) }
-    }
-}
 
 struct Home: View {
     @ObservedObject var app: Controller
@@ -45,6 +10,8 @@ struct Home: View {
                 Text("帧取").font(.system(size: 22, weight: .bold))
                 Text("FrameSnap").foregroundStyle(.secondary)
                 Spacer()
+                Button { app.settingsOpen = true } label: { Image(systemName: "gearshape").font(.title3) }
+                    .buttonStyle(.plain).help("快捷键和截图设置").disabled(app.busy)
                 Menu {
                     Button("打开录屏权限设置", action: app.openPermissions)
                     Button("在访达中显示当前应用") {
@@ -85,6 +52,7 @@ struct Home: View {
                 Button("更改位置", action: app.changeFolder).buttonStyle(.link).disabled(app.busy)
             }.font(.callout)
         }.padding(20).frame(width: 414)
+        .sheet(isPresented: $app.settingsOpen) { ShortcutSettings(app: app) }
     }
 }
 

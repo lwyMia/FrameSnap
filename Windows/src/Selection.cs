@@ -5,14 +5,15 @@ using System.Windows.Forms;
 using System.Collections.Generic;
 
 namespace FrameSnap {
-    sealed class Selection : Form {
-        readonly bool gif;
+    sealed partial class Selection : Form {
+        readonly bool gif,quick;
         readonly Bitmap frozen;
         Point start;
         Rectangle box;
         bool dragging;
         public Action<Rectangle,Bitmap> Done;
-        public Selection(Rectangle monitor, bool animate) {
+        public Selection(Rectangle monitor, bool animate,bool fast) {
+            quick=fast;
             gif = animate;
             frozen = Media.Capture(monitor,false);
             FormBorderStyle = FormBorderStyle.None;
@@ -25,13 +26,21 @@ namespace FrameSnap {
             Font = new Font("Microsoft YaHei UI",11);
         }
         protected override void Dispose(bool disposing) {
-            if (disposing) frozen.Dispose();
+            if (disposing) { frozen.Dispose(); bar.Dispose(); }
             base.Dispose(disposing);
         }
         public static Rectangle Box(Point a, Point b, Size screen) {
             int x = Math.Max(0, Math.Min(b.X,screen.Width));
             int y = Math.Max(0, Math.Min(b.Y,screen.Height));
             return Rectangle.FromLTRB(Math.Min(a.X,x),Math.Min(a.Y,y),Math.Max(a.X,x),Math.Max(a.Y,y));
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e) {
+            if(e.CloseReason==CloseReason.UserClosing && Done!=null) {
+                e.Cancel=true;
+                BeginInvoke(new Action(delegate { if(!IsDisposed) Done(Rectangle.Empty,null); }));
+                return;
+            }
+            base.OnFormClosing(e);
         }
         protected override void OnPaint(PaintEventArgs e) {
             Graphics g = e.Graphics;
@@ -41,11 +50,19 @@ namespace FrameSnap {
                 mask.Exclude(box);
                 g.FillRegion(shade,mask);
             }
+            if(editing) {
+                drawing.Paint(g,frozen,box,pending,replace);
+                g.DrawRectangle(Pens.White,box);
+                if(tool==Tool.Crop)
+                    foreach(int x1 in new[]{box.Left,box.Right})
+                        foreach(int y1 in new[]{box.Top,box.Bottom}) g.FillRectangle(Brushes.RoyalBlue,x1-4,y1-4,8,8);
+                return;
+            }
             string label = (gif ? "录制 GIF" : "区域截图") + "    拖动鼠标框选    ·    Esc 取消";
             if (box.Width>0 && box.Height>0) {
                 using (Pen border = new Pen(Color.White,2)) g.DrawRectangle(border,box);
                 Size target = gif ? Media.Fit(box.Size) : box.Size;
-                label = target.Width + " × " + target.Height + " px    ·    " + (gif ? "松开开始录制" : "松开保存并复制");
+                label = target.Width + " × " + target.Height + " px    ·    " + (gif ? "松开开始录制" : quick ? "松开保存并复制" : "松开编辑");
             }
             Size m = TextRenderer.MeasureText(label,Font);
             int x = dragging ? Math.Min(Width-m.Width-32,Math.Max(8,box.Left)) : (Width-m.Width)/2-12;
@@ -60,19 +77,26 @@ namespace FrameSnap {
         protected override void OnMouseDown(MouseEventArgs e) {
             if (e.Button == MouseButtons.Right) { Done(Rectangle.Empty,null); return; }
             if (e.Button != MouseButtons.Left) return;
+            if(editing) { EditDown(e); return; }
             start = e.Location; dragging = true; Capture = true;
         }
         protected override void OnMouseMove(MouseEventArgs e) {
+            if (dragging && editing) { EditMove(e.Location); return; }
             if (dragging) { box = Box(start,e.Location,ClientSize); Invalidate(); }
         }
         protected override void OnMouseUp(MouseEventArgs e) {
             if (!dragging || e.Button != MouseButtons.Left) return;
             dragging = false; Capture = false;
+            if(editing) {
+                EditMove(e.Location);
+                if(pending!=null && (replace<0 || pending.A!=drawing.Items[replace].A)) drawing.Commit(pending,replace);
+                pending=null; replace=-1;
+                if(box.Width<8 || box.Height<8) box=previous;
+                bar.Show(); PlaceBar(); Invalidate(); return;
+            }
             box = Box(start,e.Location,ClientSize);
             if (box.Width < 8 || box.Height < 8) { box=Rectangle.Empty; Invalidate(); return; }
-            Rectangle global = box;
-            global.Offset(Left,Top);
-            Done(global,gif ? null : frozen.Clone(box,PixelFormat.Format24bppRgb));
+            if(gif || quick) Finish(); else BeginEditing();
         }
     }
 

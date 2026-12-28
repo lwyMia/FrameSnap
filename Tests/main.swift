@@ -68,3 +68,30 @@ precondition(CapturePermission.denied(denied) && CapturePermission.denied(nested
 precondition(!CapturePermission.denied(NSError(domain: SCStreamErrorDomain,code:-3802)))
 precondition(!CapturePermission.denied(NSError(domain: NSCocoaErrorDomain,code:-3801)))
 print("PASS screen permission denial versus other errors")
+
+import AppKit
+
+// The editor uses AppKit points with a bottom-left origin. Validate a non-zero Retina crop.
+try MainActor.assumeIsolated {
+    var document = Drawing()
+    let area = CGRect(x:10,y:5,width:80,height:50)
+    let source = frame(0)
+    let cover = Mark(tool:.cover,a:CGPoint(x:20,y:23),b:CGPoint(x:35,y:34),color:.red,weight:3)
+    var pixelate = Mark(tool:.mosaic,a:cover.a,b:cover.b,color:.blue,weight:3)
+    document.commit(cover)
+    document.commit(pixelate)
+    let result = try document.export(source,scale:2,crop:area)
+    precondition(result.width == 160 && result.height == 100)
+    let bitmap = NSBitmapImageRep(cgImage:result)
+    let black = bitmap.colorAt(x:30,y:50)!.usingColorSpace(.deviceRGB)!
+    precondition(black.redComponent < 0.02 && black.blueComponent < 0.02)
+    document.history(false); document.history(false)
+    precondition(document.items.isEmpty)
+    document.history(true)
+    precondition(document.items.count == 1)
+    pixelate.b.x = 40
+    document.commit(pixelate)
+    document.history(true)
+    precondition(document.items.count == 2 && document.items.last!.b.x == 40)
+    print("PASS annotated Retina crop, solid cover, undo and redo")
+}

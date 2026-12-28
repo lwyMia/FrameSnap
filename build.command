@@ -5,7 +5,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/framesnap-build.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 app="$work/FrameSnap.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-bash Tools/compiler.sh Sources/Media.swift Sources/GIFPasteboard.swift Sources/Permission.swift Tests/main.swift -o "$work/tests"
+bash Tools/compiler.sh Sources/Media.swift Sources/GIFPasteboard.swift Sources/Permission.swift Sources/Annotations.swift Tests/main.swift -o "$work/tests"
 "$work/tests"
 bash Tools/compiler.sh Tools/Icon.swift -o "$work/icon"
 "$work/icon" "$app/Contents/Resources/FrameSnap.icns"

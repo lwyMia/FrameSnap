@@ -12,7 +12,12 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     private var status: NSStatusItem!
     private var home: NSWindow!
     private var keys: HotKeys!
-    private var registered = Set<UInt32>()
+    @Published var bindings = BindingKey.load()
+    @Published var unavailable = Set<Int>()
+    @Published var settingsOpen = false
+    @Published var listening: Int?
+    @Published var keyHint = ""
+    private var editor: AnnotationView?
     private let selection = Selection()
     private var bar: NSPanel?
     private var outline: NSPanel?
@@ -34,15 +39,20 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         setStatus()
         keys = HotKeys { [weak self] key in
             DispatchQueue.main.async {
-                guard let self else { return }
-                if key == 2 && self.recording != nil { self.stop() }
-                else { self.start(key == 2) }
+                guard let self, let i = self.keys.currentIndex(key) else { return }
+                if self.settingsOpen {
+                    if let target = self.listening { self.bind(target, self.bindings[i]) }
+                } else if i == 1 && self.recording != nil { self.stop() }
+                else { self.start(i == 1) }
             }
         }
-        if !smoke { registered = keys.register() }
+        if !smoke {
+            for i in bindings.indices where !keys.replace(i, with: bindings[i]) { unavailable.insert(i) }
+            if !unavailable.isEmpty { message = "快捷键不可用，请在设置中修改。" }
+        }
         let hosting = NSHostingController(rootView: Home(app: self))
         home = NSWindow(contentViewController: hosting)
-        home.title = "帧取 · FrameSnap 1.0.2"
+        home.title = "帧取 · FrameSnap 1.1.0"
         home.styleMask = [.titled, .closable]
         home.isReleasedWhenClosed = false
         home.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -62,6 +72,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         if busy {
             if recording != nil { stop() }
             else if !selection.windows.isEmpty { selection.finish(nil) }
+            else { editor?.finish(false) }
             return .terminateCancel
         }
         return .terminateNow
@@ -70,7 +81,23 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         if !selection.windows.isEmpty { selection.finish(nil) }
     }
     func shortcut(_ id: UInt32) -> String {
-        registered.contains(id) ? (id == 1 ? "⌥⇧A" : "⌥⇧G") : "点击使用"
+        let i = Int(id) - 1
+        return unavailable.contains(i) ? "不可用" : bindings[i].title
+    }
+    func bind(_ i: Int, _ key: BindingKey) {
+        listening = nil
+        if key.flags != 0 && key.code == bindings[1-i].code && key.flags == bindings[1-i].flags {
+            keyHint = "与另一项快捷键重复，请换一组。"; return
+        }
+        if bindings[i] == key && !unavailable.contains(i) { keyHint = "设置未变"; return }
+        guard keys.replace(i, with: key) else {
+            keyHint = "组合键已被占用或系统保留，原设置未变。"; return
+        }
+        unavailable.remove(i)
+        bindings[i] = key
+        UserDefaults.standard.set(try? JSONEncoder().encode(bindings), forKey: "hotkeys")
+        keyHint = "已更新 " + key.title
+        message = unavailable.isEmpty ? "快捷键设置已更新" : "仍有快捷键不可用，请在设置中修改。"
     }
     private func setStatus(_ title: String = "") {
         resetStatus?.cancel()
@@ -82,6 +109,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     }
     @objc private func statusClick() {
         if recording != nil { stop(); return }
+        if editor != nil { NSApp.activate(ignoringOtherApps: true); show(); return }
         guard !busy else { return }
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
@@ -98,6 +126,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     @objc private func gif() { start(true) }
     @objc func quit() { NSApp.terminate(nil) }
     func show() {
+        if let editor { editor.window?.makeKeyAndOrderFront(nil); return }
         guard !busy else { return }
         if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != getpid() {
             previousApp = current
@@ -174,7 +203,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         }
     }
     func start(_ gif: Bool) {
-        guard !busy, !choosingFolder else { return }
+        guard !busy, !choosingFolder, !settingsOpen else { return }
         setStatus()
         busy = true
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { permissionHelp(); return }
@@ -203,7 +232,13 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
             date.locale = Locale(identifier: "en_US_POSIX")
             date.dateFormat = "yyyyMMdd-HHmmss-SSS"
             let url = folder.appendingPathComponent("FrameSnap-\(date.string(from: Date())).\(gif ? "gif" : "png")")
-            let source = try await CaptureSource.make(region, gif: gif, cursor: UserDefaults.standard.bool(forKey: "cursor"))
+            let edit = !gif && !UserDefaults.standard.bool(forKey: "quickPNG")
+            var target = region
+            if edit {
+                // Keep the monitor in memory only so a crop may grow after selection.
+                target = Region(displayID: region.displayID, frame: region.screen, screen: region.screen, scale: region.scale)
+            }
+            let source = try await CaptureSource.make(target, gif: gif, cursor: UserDefaults.standard.bool(forKey: "cursor"))
             if gif {
                 let recorder = Recorder()
                 recorder.onStop = { [weak self, weak recorder] reason in
@@ -215,7 +250,29 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
                 output = url
                 displayStopBar(region)
             } else {
-                let data = try await source.savePNG(to: url)
+                let data: Data
+                if edit {
+                    let image = try await source.snapshot()
+                    let view = AnnotationView(image: image, region: region)
+                    editor = view
+                    let result: CGImage? = try await withCheckedThrowingContinuation { continuation in
+                        view.open(on: region.screen) { [weak self] outcome in
+                            self?.editor = nil
+                            continuation.resume(with: outcome)
+                        }
+                    }
+                    previousApp?.activate(options: [])
+                    guard let result else {
+                        busy = false
+                        message = "已取消，未保存或复制"
+                        if restoreWindow { show() }
+                        return
+                    }
+                    data = try pngData(result)
+                    try data.write(to: url, options: .withoutOverwriting)
+                } else {
+                    data = try await source.savePNG(to: url)
+                }
                 NSPasteboard.general.clearContents()
                 let copied = NSPasteboard.general.setData(data, forType: .png)
                 last = url

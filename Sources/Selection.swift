@@ -103,7 +103,8 @@ final class SelectionView: NSView {
         if hasSelection {
             let r = Region(displayID: 0, frame: box, screen: bounds, scale: screen.backingScaleFactor)
             let (w,h) = r.dimensions(gif: gif)
-            msg = "\(w) × \(h) px   ·   \(gif ? "松开开始录制" : "松开截图")" as NSString
+            let action = UserDefaults.standard.bool(forKey: "quickPNG") ? "松开保存并复制" : "松开编辑"
+            msg = "\(w) × \(h) px   ·   \(gif ? "松开开始录制" : action)" as NSString
         } else {
             msg = "\(gif ? "录制 GIF" : "截取 PNG")    拖动框选区域    ·    Esc 取消" as NSString
         }
