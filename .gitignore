@@ -19,3 +19,11 @@ DerivedData/
 *.key
 *.mobileprovision
 xcuserdata/
+
+# Windows builds
+/Windows/bin/
+/Windows/obj/
+*.exe
+*.pdb
+*.user
+.vs/

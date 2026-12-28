@@ -1,0 +1,41 @@
+name: FrameSnap Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Windows/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and test PNG, GIF, clipboard formats and UI
+        shell: cmd
+        run: call Windows\build.cmd
+      - name: Test fresh install and upgrade in a sandbox
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path portable
+          Copy-Item Windows/bin/FrameSnap.exe, Windows/install.cmd, Windows/README.md -Destination portable
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'FrameSnap Test'
+          $env:FRAMESNAP_TEST_INSTALL = '1'
+          1..2 | ForEach-Object {
+            & .\portable\install.cmd
+            if ($LASTEXITCODE -ne 0) { throw 'Installation failed' }
+          }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs/FrameSnap'
+          if (!(Test-Path "$dir/FrameSnap.exe") -or !(Get-ChildItem $dir -Filter '*.bak')) { throw 'Missing executable or backup' }
+          if ((Get-FileHash "$dir/FrameSnap.exe").Hash -ne (Get-FileHash portable/FrameSnap.exe).Hash) { throw 'Installed binary changed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrameSnap-Windows
+          path: portable/
+          if-no-files-found: error
+          retention-days: 30

@@ -1,6 +1,16 @@
 # 帧取 FrameSnap 1.0.2
 
-macOS 菜单栏截图工具。框选后保存 PNG 或录制 GIF，完成后自动复制到剪贴板。只在本机处理画面，不录音、不上传，不设置开机自启。
+macOS 菜单栏和 Windows 托盘截图工具。框选后保存 PNG 或录制 GIF，完成后自动复制到剪贴板。只在本机处理画面，不录音、不上传，不设置开机自启。
+
+## Windows 10 / 11
+
+[Windows 安装及操作指南](Windows/README.md) · [Windows 构建记录与成品包](https://github.com/lwyMia/FrameSnap/actions/workflows/windows.yml)
+
+在已获仓库访问权限的 Windows 电脑上把这段话发给 Codex 即可。
+
+> 请从 https://github.com/lwyMia/FrameSnap 克隆 main 分支或使用现有工作副本。先查看 Windows/README.md。首次在仓库根目录执行 `cmd /c Windows\install.cmd`，更新时先退出托盘中的帧取，再执行 `cmd /c Windows\update.cmd`。保留设置和截图。检查编译测试、开始菜单快捷方式、Ctrl + Shift + A 区域截图、Ctrl + Shift + G 动图录制与粘贴。
+
+Windows 使用 C# 和 .NET Framework 4.8。完整源码下载后也可以直接双击 `Windows/install.cmd`。Windows 和 macOS 分别构建，以下章节适用于 Mac。
 
 ## 让另一台 Mac 上的 Codex 安装
 
