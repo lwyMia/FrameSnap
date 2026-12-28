@@ -1,0 +1,105 @@
+name: FrameSnap Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [VERSION]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: framesnap-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash Tools/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: dist/FrameSnap-macOS.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  prepare:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: FrameSnap-Windows
+          path: FrameSnap
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-zip
+          path: out
+      - name: Validate version, package contents and checksums
+        id: verify
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          test -s FrameSnap/FrameSnap.exe
+          python3 - <<'PYTHON'
+          import re, zipfile, pathlib
+          with zipfile.ZipFile('out/FrameSnap-macOS.zip') as package:
+              mac = package.read('FrameSnap/FrameSnap.app/Contents/MacOS/FrameSnap')
+          win = pathlib.Path('FrameSnap/FrameSnap.exe').read_bytes()
+          for binary in (mac, win, win.replace(b'\0', b'')):
+              if re.search(rb'(?i)(?:/Users/|[A-Z]:[\\/]Users[\\/]|github_pat_|gh[pousr]_[a-z0-9]{32,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)', binary):
+                  raise SystemExit("Potential private data in binary. Review before publishing.")
+          PYTHON
+          diff --strip-trailing-cr Windows/install.cmd FrameSnap/install.cmd
+          diff --strip-trailing-cr LICENSE FrameSnap/LICENSE
+          zip -q out/FrameSnap-Windows.zip FrameSnap/{FrameSnap.exe,README.md,install.cmd,LICENSE}
+          cp RELEASE.md out/
+          cd out
+          unzip -t FrameSnap-Windows.zip
+          unzip -t FrameSnap-macOS.zip
+          sha256sum FrameSnap-*.zip | tee SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    if: github.repository == 'lwyMia/FrameSnap' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - name: Publish both packages from the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "帧取 FrameSnap $TAG · macOS & Windows" \
+            --notes-file RELEASE.md FrameSnap-macOS.zip FrameSnap-Windows.zip SHA256SUMS.txt
+          gh release download "$TAG" --dir verify --pattern '*.zip'
+          (cd verify && sha256sum -c ../SHA256SUMS.txt)

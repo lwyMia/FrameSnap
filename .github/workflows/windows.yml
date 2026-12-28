@@ -1,5 +1,6 @@
 name: FrameSnap Windows
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -23,7 +24,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path portable
-          Copy-Item Windows/bin/FrameSnap.exe, Windows/install.cmd, Windows/README.md -Destination portable
+          Copy-Item Windows/bin/FrameSnap.exe, Windows/install.cmd, Windows/README.md, LICENSE -Destination portable
+          $expected = (Get-Content VERSION -Raw).Trim() + '.0'
+          if ((Get-Item portable/FrameSnap.exe).VersionInfo.FileVersion -ne $expected) { throw 'Version mismatch' }
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'FrameSnap Test'
           $env:FRAMESNAP_TEST_INSTALL = '1'
           1..2 | ForEach-Object {

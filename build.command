@@ -11,7 +11,14 @@ bash Tools/compiler.sh Tools/Icon.swift -o "$work/icon"
 "$work/icon" "$app/Contents/Resources/FrameSnap.icns"
 cp Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
-bash Tools/compiler.sh -O Sources/*.swift -o "$app/Contents/MacOS/FrameSnap"
+if [[ "${FRAMESNAP_UNIVERSAL:-0}" == 1 ]]; then
+    for arch in arm64 x86_64; do
+        FRAMESNAP_ARCH="$arch" bash Tools/compiler.sh -O Sources/*.swift -o "$work/$arch"
+    done
+    lipo -create "$work/arm64" "$work/x86_64" -output "$app/Contents/MacOS/FrameSnap"
+else
+    bash Tools/compiler.sh -O Sources/*.swift -o "$app/Contents/MacOS/FrameSnap"
+fi
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)"

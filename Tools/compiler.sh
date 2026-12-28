@@ -2,7 +2,7 @@
 set -eu
 work="$(mktemp -d "${TMPDIR:-/tmp}/framesnap.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
-args=(-target "$(uname -m)-apple-macosx14.0" -module-cache-path "${TMPDIR:-/tmp}/FrameSnap-Cache")
+args=(-target "${FRAMESNAP_ARCH:-$(uname -m)}-apple-macosx14.0" -module-cache-path "${TMPDIR:-/tmp}/FrameSnap-Cache")
 dir="$(dirname "$(xcrun --find swiftc)")/../include/swift"
 if [ -f "$dir/module.modulemap" ] && [ -f "$dir/bridging.modulemap" ] && grep -q 'module SwiftBridging' "$dir/module.modulemap" && grep -q 'module SwiftBridging' "$dir/bridging.modulemap"; then
     dir="$(cd "$dir" && pwd -P)"

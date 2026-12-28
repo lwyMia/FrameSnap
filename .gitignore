@@ -27,3 +27,4 @@ xcuserdata/
 *.pdb
 *.user
 .vs/
+!/docs/macos.png

@@ -1,0 +1,27 @@
+# 开发与发布
+
+## 本地构建
+
+首次获取源码可执行 `git clone https://github.com/lwyMia/FrameSnap.git`，然后进入 FrameSnap 目录。
+
+| 平台 | 环境 | 构建并测试 | 安装 | 从干净的 main 更新 |
+| --- | --- | --- | --- | --- |
+| Mac | macOS 14+，Swift 和 macOS 14+ SDK | `bash build.command` | `bash install.command` | `bash update.command` |
+| Windows | Windows 10 / 11，.NET Framework 4.8，Windows PowerShell | `Windows\build.cmd` | `Windows\install.cmd` | `Windows\update.cmd` |
+
+安装或更新前请先从菜单栏或托盘退出。Mac 缺少命令行工具时可运行 `xcode-select --install`。Mac 默认按本机架构构建至 dist，安装至 /Applications 或 ~/Applications，替换前保留旧版备份。Windows 在 Windows\bin 生成可执行文件，详见 [Windows 指南](Windows/README.md)。
+
+## 测试和贡献
+
+自动测试使用合成图像，涵盖 PNG 解码、GIF 帧数、时长、循环、剪贴板格式、选区坐标和缩放。Windows CI 还验证窗口创建、首次安装和升级备份。提交界面或录屏改动前，请在目标系统上实际框选、取消、停止、粘贴和播放，检查缩放与多显示器。不要提交真实录屏或本机配置。
+
+欢迎通过 Pull Request 提交改动。请写明变更原因、测试环境、实际结果和未验证的平台。提交普通功能改动时不用更新 VERSION。
+
+## 维护者发布
+
+1. 同步修改 Info.plist 的版本与构建号、两个平台的窗口标题、Windows 程序集版本和清单。更新 Windows 说明和 RELEASE.md。
+2. 在 Mac 上执行 `bash Tools/package-macos.sh`，验证双架构压缩包。确认 Windows 测试通过。
+3. 将 VERSION 更新为与两端一致的三段版本号，例如 `1.0.2`。合入主仓库 main 会启动 FrameSnap Release。若本次构建失败，修复后也可以在 main 手动运行该工作流。
+4. 工作流检查两端版本、测试、打包、生成 SHA-256 清单，再创建对应的 v 版本标签与 Release，重新下载两个文件校验。不会替换已发布的同名版本。发布后检查 README 的两个下载链接。
+
+公开构建不使用个人证书或长期访问令牌。仅发布任务获得仓库内容写权限。

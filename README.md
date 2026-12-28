@@ -1,59 +1,51 @@
-# 帧取 FrameSnap 1.0.2
+# 帧取 FrameSnap
 
-macOS 菜单栏和 Windows 托盘截图工具。框选后保存 PNG 或录制 GIF，完成后自动复制到剪贴板。只在本机处理画面，不录音、不上传，不设置开机自启。
+用快捷键框选屏幕，截取 PNG 或录制 GIF。完成后自动保存并复制到剪贴板。常驻 Mac 菜单栏或 Windows 托盘，无需账号，不录音。
 
-## Windows 10 / 11
+| 系统 | 下载最新版 | 安装方法 |
+| --- | --- | --- |
+| Windows 10 / 11 · .NET Framework 4.8 | [FrameSnap-Windows.zip](https://github.com/lwyMia/FrameSnap/releases/latest/download/FrameSnap-Windows.zip) | 完整解压，双击 `install.cmd` 安装，或直接运行 `FrameSnap.exe` |
+| macOS 14 及以上 · Apple 芯片 / Intel | [FrameSnap-macOS.zip](https://github.com/lwyMia/FrameSnap/releases/latest/download/FrameSnap-macOS.zip) | 解压，将 `FrameSnap.app` 拖入“应用程序”，打开后允许屏幕录制 |
 
-[Windows 安装及操作指南](Windows/README.md) · [Windows 构建记录与成品包](https://github.com/lwyMia/FrameSnap/actions/workflows/windows.yml)
+[所有版本](https://github.com/lwyMia/FrameSnap/releases) · [校验值](https://github.com/lwyMia/FrameSnap/releases/latest/download/SHA256SUMS.txt) · [Windows 详细说明](Windows/README.md) · [反馈问题](https://github.com/lwyMia/FrameSnap/issues)
 
-在已获仓库访问权限的 Windows 电脑上把这段话发给 Codex 即可。
+<p align="center"><img src="docs/macos.png" width="414" alt="帧取 macOS 主窗口，可选择区域截图或录制 GIF，切换鼠标显示和更改保存位置"></p>
 
-> 请从 https://github.com/lwyMia/FrameSnap 克隆 main 分支或使用现有工作副本。先查看 Windows/README.md。首次在仓库根目录执行 `cmd /c Windows\install.cmd`，更新时先退出托盘中的帧取，再执行 `cmd /c Windows\update.cmd`。保留设置和截图。检查编译测试、开始菜单快捷方式、Ctrl + Shift + A 区域截图、Ctrl + Shift + G 动图录制与粘贴。
+## 快速上手
 
-Windows 使用 C# 和 .NET Framework 4.8。完整源码下载后也可以直接双击 `Windows/install.cmd`。Windows 和 macOS 分别构建，以下章节适用于 Mac。
+| 操作 | macOS | Windows |
+| --- | --- | --- |
+| 框选截图 | ⌥ Option + ⇧ Shift + A | Ctrl + Shift + A |
+| 开始或停止录制 GIF | ⌥ Option + ⇧ Shift + G | Ctrl + Shift + G |
+| 取消框选 | Esc 或右键 | Esc 或右键 |
+| 粘贴 | ⌘ Command + V | Ctrl + V |
 
-## 让另一台 Mac 上的 Codex 安装
+- **截图**　拖动选中一块屏幕区域，松开鼠标即可保存原始分辨率的 PNG。
+- **录制**　框选后等待红框和计时出现，再操作屏幕。点击停止按钮或再次按录制快捷键。等复制成功后再粘贴。
+- **查找文件**　默认保存在“图片”下的 FrameSnap 文件夹。可以在主窗口更改目录。部分聊天软件会把粘贴的 GIF 转成静态图，这时点“查看”，直接发送原文件。
+- **退出**　关闭窗口后仍可使用快捷键。点菜单栏或托盘图标重新打开，右键选择退出。快捷键冲突时可用窗口按钮。
 
-在另一台 Mac 上登录有权读取本私有仓库的 GitHub 账号。可以把下面这段话直接发给 Codex。
+一次只能框选一台显示器内的区域。GIF 可选是否显示鼠标，最长 20 秒，目标每秒 10 帧，长边最多 960 像素。Mac 的压缩帧缓存达到 96 MiB 时可能提前结束。受保护内容可能显示为黑屏。
 
-> 请在这台 Mac 上安装或更新 https://github.com/lwyMia/FrameSnap 的 main 分支。检查 macOS 14+、Apple 命令行开发工具及仓库访问权限。首次克隆后运行 bash install.command，已有干净的 main 工作副本则运行 bash update.command。等帧取结束录制并退出后再安装。保留截图、设置及未提交的改动。安装后从脚本输出的应用路径打开帧取，检查版本和两个快捷键。屏幕录制权限由我在系统设置中确认。
+## 安装与更新
 
-## 手动安装
+请从本仓库的 Releases 下载。Mac 版采用临时签名，未通过 Apple 公证。Windows 版未签名。系统可能提示无法验证开发者。请核实文件来源，参阅 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)，受管理设备请遵循管理员要求。
 
-要求 macOS 14 或更新版本、Git、Swift 编译器和 macOS 14 或更新 SDK。已在 Apple 芯片、macOS 15.5、Swift 6.0.3 上测试。脚本按当前架构构建，未在 Intel Mac 实测。缺少 Apple 命令行工具时，执行 `xcode-select --install` 并完成系统安装。
+在下载目录运行以下命令，把输出与同一版本的 `SHA256SUMS.txt` 比对。
 
-```bash
-git clone https://github.com/lwyMia/FrameSnap.git
-cd FrameSnap
-bash install.command
-```
+- Windows PowerShell　`Get-FileHash .\FrameSnap-Windows.zip -Algorithm SHA256`
+- Mac 终端　`shasum -a 256 FrameSnap-macOS.zip`
 
-默认安装到 `/Applications/FrameSnap.app`。若系统目录不可写且没有系统级旧版，或之前已安装到个人目录，则使用 `~/Applications/FrameSnap.app`。从脚本输出的位置打开应用。若工作区限制写入，可执行 `bash build.command`，再通过访达将生成的应用复制到“应用程序”。
+**Mac 首次授权**　在“系统设置 → 隐私与安全性 → 屏幕录制（或录屏与系统录音）”中允许 FrameSnap，从菜单栏彻底退出后重开。如果更新后仍提示权限不足，请在该设置中移除旧的 FrameSnap 条目，重新添加“应用程序”里的当前版本，再退出重开。
 
-## 拉取更新
+**更新**　先结束录制并退出旧版。Mac 替换应用，Windows 重新运行新版安装脚本或使用新解压的程序。应用设置和截图与程序分开保存。
 
-在原来的 FrameSnap 仓库根目录执行以下命令。请先退出正在运行的帧取。
+## 隐私
 
-```bash
-bash update.command
-```
+帧取在本机处理画面，无需登录，不上传截图、录屏或使用统计。Windows 框选时在内存中临时冻结桌面，完成后仅保存选区。文件和剪贴板可能被系统同步服务、剪贴板管理器或目标应用读取。详见[隐私说明](PRIVACY.md)。
 
-脚本仅在干净的 main 分支执行快进更新，遇到分叉或本地领先会停止安装。编译及测试成功后才替换应用。内容相同时跳过替换，内容变更时会先把旧版移到同目录下的隐藏备份文件夹，路径会显示在终端中。需要回退时，先退出帧取，用访达“前往文件夹”定位备份，移走新版，再将备份移回原位置。不会修改截图目录或用户偏好设置。
+## 开发与反馈
 
-## 首次授权
+请参阅[源码构建、测试和发布流程](CONTRIBUTING.md)。提交问题时请注明系统版本、帧取版本和复现步骤。请勿上传包含私人信息的截图。
 
-请先右键菜单栏取景框图标，选择“退出帧取”。仅关闭窗口会让旧版继续运行。将新版放到固定位置后再打开。窗口标题应显示 1.0.2。点右上角的“…”可打开录屏权限设置、定位当前应用或彻底退出。若已开启权限但仍被拒绝，请在系统设置的“隐私与安全性 → 录屏与系统录音”中移除旧的 FrameSnap 条目，再用“＋”添加当前应用，允许录屏后退出重开。不要只勾选录音。无需改动其他应用的权限。
-
-## 日常操作
-
-- ⌥⇧A 区域截图。按住鼠标左键拖动，松开保存 PNG 并复制图像。按 ⌘V 粘贴。
-- ⌥⇧G 录制 GIF。拖动选择，松开后等红框及计时出现，再操作要演示的内容。再次按 ⌥⇧G、点悬浮停止按钮或菜单栏计时器停止并导出。菜单栏出现“GIF 已复制 ✓”后即可按 ⌘V 粘贴。导出完成后不自动弹出主窗口。点击菜单栏图标可重新打开主窗口，点“复制”重试或点“查看”，在访达用空格预览，或直接拖进聊天。部分聊天软件会将粘贴的动图作为静态图片处理，建议发送原文件。
-- 框选时 Esc 或右键取消。一次只能选择一块显示器内的区域。最小尺寸为 8 × 8 个屏幕逻辑点。
-- 关闭主窗口后仍驻留菜单栏。左键点取景框图标重新打开，右键可退出。快捷键被其他软件占用时请使用窗口按钮。
-- 默认保存到 ~/Pictures/FrameSnap，可在窗口下方更改。PNG 使用屏幕像素分辨率。GIF 最长 20 秒，最高 10 帧/秒，长边最多 960 像素。压缩帧缓存达 96 MiB 时可能提前结束。静态内容会延长单帧停留时间。受保护内容可能显示黑屏。
-
-## 本地构建
-
-安装包含 macOS 14 或更新 SDK 的 Apple 命令行开发工具。进入源码目录执行 `bash build.command` 即可测试、构建、本机签名并验证 dist 下按版本单独存放的 FrameSnap.app。使用当前 CPU 架构，无第三方依赖。若遇到重复的 SwiftBridging 模块声明，Tools/compiler.sh 使用临时 VFS 映射，仅在编译时遮蔽重复的声明文件。重新编译后可能需要重新授权。
-
-Tests/main.swift 使用合成画面测试 PNG、GIF、循环与时长、坐标及缩放。实际录屏请授权后分别用两种模式框选同一处区域，检查截图粘贴、动图时长和停止操作。应用测试无需提供密码或任何账号。
+[MIT License](LICENSE) · Copyright © 2026 lwyMia
