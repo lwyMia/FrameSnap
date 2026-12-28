@@ -1,0 +1,313 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
+    @Published var busy = false
+    @Published var seconds = 0
+    @Published var last: URL?
+    @Published var message = "关闭窗口后，可从菜单栏或快捷键继续使用。"
+    @Published var folder = UserDefaults.standard.url(forKey: "folder") ??
+        FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("FrameSnap")
+    private var status: NSStatusItem!
+    private var home: NSWindow!
+    private var keys: HotKeys!
+    private var registered = Set<UInt32>()
+    private let selection = Selection()
+    private var bar: NSPanel?
+    private var outline: NSPanel?
+    private var timer: Timer?
+    private var resetStatus: DispatchWorkItem?
+    private var recording: Recorder?
+    private var output: URL?
+    private var restoreWindow = false
+    private var previousApp: NSRunningApplication?
+    private var choosingFolder = false
+    private var smoke = CommandLine.arguments.contains("--smoke-test")
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: ["cursor": true])
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.target = self
+        status.button?.action = #selector(statusClick)
+        status.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        setStatus()
+        keys = HotKeys { [weak self] key in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if key == 2 && self.recording != nil { self.stop() }
+                else { self.start(key == 2) }
+            }
+        }
+        if !smoke { registered = keys.register() }
+        let hosting = NSHostingController(rootView: Home(app: self))
+        home = NSWindow(contentViewController: hosting)
+        home.title = "帧取 · FrameSnap 1.0.2"
+        home.styleMask = [.titled, .closable]
+        home.isReleasedWhenClosed = false
+        home.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        home.setContentSize(hosting.view.fittingSize)
+        home.center()
+        if smoke {
+            let size = home.contentView!.fittingSize
+            precondition(size.width > 300 && size.height > 200)
+            print("Home layout OK: \(size)")
+            NSApp.terminate(nil)
+        } else { show() }
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        show(); return true
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if busy {
+            if recording != nil { stop() }
+            else if !selection.windows.isEmpty { selection.finish(nil) }
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
+    func applicationDidResignActive(_ notification: Notification) {
+        if !selection.windows.isEmpty { selection.finish(nil) }
+    }
+    func shortcut(_ id: UInt32) -> String {
+        registered.contains(id) ? (id == 1 ? "⌥⇧A" : "⌥⇧G") : "点击使用"
+    }
+    private func setStatus(_ title: String = "") {
+        resetStatus?.cancel()
+        resetStatus = nil
+        status.button?.image = NSImage(systemSymbolName: title.isEmpty ? "camera.viewfinder" : "stop.circle.fill",
+                                       accessibilityDescription: "帧取")
+        status.button?.title = title
+        status.button?.toolTip = title.isEmpty ? "帧取 · 左键打开，右键更多" : "录制时点击停止"
+    }
+    @objc private func statusClick() {
+        if recording != nil { stop(); return }
+        guard !busy else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            let menu = NSMenu()
+            for (title, action) in [("区域截图    " + shortcut(1), #selector(png)),
+                                     ("录制 GIF    " + shortcut(2), #selector(gif)),
+                                     ("打开保存位置", #selector(openFolder)),
+                                     ("退出帧取", #selector(quit))] {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            }
+            if let button = status.button { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button) }
+        } else { show() }
+    }
+    @objc private func png() { start(false) }
+    @objc private func gif() { start(true) }
+    @objc func quit() { NSApp.terminate(nil) }
+    func show() {
+        guard !busy else { return }
+        if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != getpid() {
+            previousApp = current
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        home.makeKeyAndOrderFront(nil)
+    }
+    @objc func openFolder() {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(folder)
+        } catch { fail(error) }
+    }
+    func changeFolder() {
+        let dialog = NSOpenPanel()
+        dialog.canChooseDirectories = true
+        dialog.canChooseFiles = false
+        dialog.canCreateDirectories = true
+        dialog.prompt = "保存到此处"
+        choosingFolder = true
+        defer { choosingFolder = false }
+        if dialog.runModal() == .OK, let url = dialog.url {
+            folder = url
+            UserDefaults.standard.set(url, forKey: "folder")
+        }
+    }
+    private func publishGIF(_ url: URL, reason: String?) {
+        let copied = GIFPasteboard.write(url)
+        last = url
+        busy = false
+        let note = reason.map { $0 + " · " } ?? ""
+        message = note + (copied ? "GIF 已保存并复制" : "GIF 已保存，复制失败，请点复制重试")
+        setStatus()
+        guard copied else { show(); return }
+        // Keep the target app focused so Command-V works as soon as export finishes.
+        status.button?.title = " GIF 已复制 ✓"
+        let reset = DispatchWorkItem { [weak self] in self?.setStatus() }
+        resetStatus = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: reset)
+    }
+    func copyFile(_ url: URL) {
+        if url.pathExtension.lowercased() == "gif" {
+            message = GIFPasteboard.write(url) ? "GIF 已复制到剪贴板" : "复制失败，请检查原文件"
+            return
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            let ok = pb.setData(data, forType: .png)
+            message = ok ? "已复制到剪贴板" : "复制失败，文件已保存"
+        } catch { fail(error) }
+    }
+    func openPermissions() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
+        NSWorkspace.shared.open(url)
+    }
+    private func permissionHelp() {
+        busy = false
+        last = nil
+        setStatus()
+        message = "需要屏幕录制权限。授权后请退出并重新打开。"
+        show()
+        let alert = NSAlert()
+        alert.messageText = "macOS 未允许帧取读取屏幕"
+        alert.informativeText = "截图和 GIF 都需要屏幕录制权限。请在“隐私与安全性 → 录屏与系统录音”中开启 FrameSnap，再退出并重新打开。\n\n如果开关已经打开，请移除旧的 FrameSnap 条目，点“＋”重新添加当前应用。帧取不录音。"
+        alert.addButton(withTitle: "打开系统设置")
+        alert.addButton(withTitle: "在访达中显示应用")
+        alert.addButton(withTitle: "稍后")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: openPermissions()
+        case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        default: break
+        }
+    }
+    func start(_ gif: Bool) {
+        guard !busy, !choosingFolder else { return }
+        setStatus()
+        busy = true
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { permissionHelp(); return }
+        restoreWindow = home.isVisible
+        if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != getpid() {
+            previousApp = current
+        }
+        home.orderOut(nil)
+        selection.start(gif: gif) { [weak self] region in
+            guard let self else { return }
+            self.previousApp?.activate(options: [])
+            guard let region else {
+                self.busy = false
+                if self.restoreWindow { self.show() }
+                return
+            }
+            self.last = nil
+            self.message = gif ? "准备录制…" : "正在截图…"
+            Task { await self.capture(region, gif: gif) }
+        }
+    }
+    private func capture(_ region: Region, gif: Bool) async {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let date = DateFormatter()
+            date.locale = Locale(identifier: "en_US_POSIX")
+            date.dateFormat = "yyyyMMdd-HHmmss-SSS"
+            let url = folder.appendingPathComponent("FrameSnap-\(date.string(from: Date())).\(gif ? "gif" : "png")")
+            let source = try await CaptureSource.make(region, gif: gif, cursor: UserDefaults.standard.bool(forKey: "cursor"))
+            if gif {
+                let recorder = Recorder()
+                recorder.onStop = { [weak self, weak recorder] reason in
+                    guard let self, let recorder, self.recording === recorder else { return }
+                    self.endRecording(reason)
+                }
+                try await recorder.begin(source)
+                recording = recorder
+                output = url
+                displayStopBar(region)
+            } else {
+                let data = try await source.savePNG(to: url)
+                NSPasteboard.general.clearContents()
+                let copied = NSPasteboard.general.setData(data, forType: .png)
+                last = url
+                message = copied ? "截图已保存并复制" : "截图已保存，复制失败"
+                busy = false
+                if restoreWindow { show() }
+                else {
+                    status.button?.title = " ✓"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if !self.busy { self.setStatus() } }
+                }
+            }
+        } catch { fail(error) }
+    }
+    private func displayStopBar(_ region: Region) {
+        let frame = region.frame, screen = region.screen
+        let edge = NSPanel(contentRect: frame.insetBy(dx: -2, dy: -2), styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        edge.backgroundColor = .clear
+        edge.isOpaque = false
+        edge.hasShadow = false
+        edge.ignoresMouseEvents = true
+        edge.contentView?.wantsLayer = true
+        edge.contentView?.layer?.borderColor = NSColor.systemRed.cgColor
+        edge.contentView?.layer?.borderWidth = 2
+        edge.level = .floating
+        edge.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        edge.hidesOnDeactivate = false
+        edge.orderFrontRegardless()
+        outline = edge
+        seconds = 0
+        let view = NSHostingView(rootView: StopBar(app: self))
+        let size = view.fittingSize
+        let x = min(screen.maxX - size.width - 10, max(screen.minX + 10, frame.maxX - size.width))
+        let y = frame.minY > screen.minY + size.height + 70 ? frame.minY - size.height - 8 :
+            min(screen.maxY - size.height - 42, frame.maxY + 8)
+        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: x,y: y), size: size),
+                            styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.contentView = view
+        panel.isMovableByWindowBackground = true
+        panel.orderFrontRegardless()
+        bar = panel
+        let start = ProcessInfo.processInfo.systemUptime
+        setStatus(" 00:00")
+        let tick = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.recording != nil else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                if elapsed >= GIFFrames.maxTime { self.stop(); return }
+                self.seconds = Int(elapsed)
+                self.status.button?.title = String(format: " 00:%02d", self.seconds)
+            }
+        }
+        timer = tick
+        RunLoop.main.add(tick, forMode: .common)
+    }
+    func stop() { endRecording(nil) }
+    private func endRecording(_ reason: String?) {
+        guard let recorder = recording, let url = output else { return }
+        recording = nil
+        output = nil
+        timer?.invalidate(); timer = nil
+        bar?.orderOut(nil); bar = nil
+        outline?.orderOut(nil); outline = nil
+        setStatus(" 保存中…")
+        Task {
+            do {
+                try await recorder.finish(url: url)
+                publishGIF(url, reason: reason)
+            } catch { fail(error) }
+        }
+    }
+    private func fail(_ error: Error) {
+        if CapturePermission.denied(error) { permissionHelp(); return }
+        busy = false
+        last = nil
+        setStatus()
+        message = "操作失败，请检查权限和保存位置。"
+        show()
+        let alert = NSAlert(error: error)
+        alert.runModal()
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let controller = Controller()
+    app.setActivationPolicy(.accessory)
+    app.delegate = controller
+    withExtendedLifetime(controller) { app.run() }
+}
