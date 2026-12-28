@@ -6,6 +6,8 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var busy = false
     @Published var seconds = 0
     @Published var last: URL?
+    @Published var gifResult: GIFResult?
+    private var preview: NSPanel?
     @Published var message = "关闭窗口后，可从菜单栏或快捷键继续使用。"
     @Published var folder = UserDefaults.standard.url(forKey: "folder") ??
         FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("FrameSnap")
@@ -52,7 +54,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         }
         let hosting = NSHostingController(rootView: Home(app: self))
         home = NSWindow(contentViewController: hosting)
-        home.title = "帧取 · FrameSnap 1.1.0"
+        home.title = "帧取 · FrameSnap 1.2.0"
         home.styleMask = [.titled, .closable]
         home.isReleasedWhenClosed = false
         home.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -153,12 +155,15 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
             UserDefaults.standard.set(url, forKey: "folder")
         }
     }
-    private func publishGIF(_ url: URL, reason: String?) {
-        let copied = GIFPasteboard.write(url)
-        last = url
+    private func publishGIF(_ result: GIFResult, reason: String?) {
+        gifResult = result
+        let fileOnly = result.fileOnly(dualShare: UserDefaults.standard.bool(forKey: "gifDualShare"))
+        let copied = GIFPasteboard.write(result.file, fileOnly: fileOnly)
+        last = result.file
         busy = false
         let note = reason.map { $0 + " · " } ?? ""
-        message = note + (copied ? "GIF 已保存并复制" : "GIF 已保存，复制失败，请点复制重试")
+        message = note + result.summary + (copied ? (fileOnly ? " · 已复制文件" : " · 已双格式复制") : " · 复制失败")
+        if result.isSharing && result.share == nil { show() }
         setStatus()
         guard copied else { show(); return }
         // Keep the target app focused so Command-V works as soon as export finishes.
@@ -167,9 +172,45 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         resetStatus = reset
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: reset)
     }
-    func copyFile(_ url: URL) {
+    func copyArchive(_ url: URL) {
+        do {
+            let archive = try GIFPasteboard.archive(url)
+            let board = NSPasteboard.general
+            board.clearContents()
+            message = board.writeObjects([archive as NSURL]) ? "已复制 ZIP，解压后播放" : "ZIP 已保存，复制失败"
+        } catch { message = "打包失败，请检查原件和保存位置" }
+    }
+    func previewGIF() {
+        guard let result = gifResult,
+              let image = NSImage(contentsOf:result.file),
+              let source = CGImageSourceCreateWithURL(result.file as CFURL,nil)
+        else { message = "无法打开动图"; return }
+        let count = CGImageSourceGetCount(source)
+        var seconds = 0.0
+        for i in 0..<count {
+            let p = CGImageSourceCopyPropertiesAtIndex(source,i,nil) as? [String:Any]
+            let gif = p?[kCGImagePropertyGIFDictionary as String] as? [String:Any]
+            seconds += gif?[kCGImagePropertyGIFUnclampedDelayTime as String] as? Double
+                ?? gif?[kCGImagePropertyGIFDelayTime as String] as? Double ?? 0
+        }
+        let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:640,height:400),
+                            styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
+        let view = NSImageView(frame:NSRect(x:0,y:0,width:640,height:400))
+        view.imageScaling = .scaleProportionallyDown
+        view.animates = true
+        view.image = image
+        panel.contentView = view
+        panel.title = result.summary + String(format:" · %d 帧 · %.2f 秒",count,seconds)
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        preview?.close()
+        preview = panel
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+    }
+    func copyFile(_ url: URL, fileOnly: Bool = false) {
         if url.pathExtension.lowercased() == "gif" {
-            message = GIFPasteboard.write(url) ? "GIF 已复制到剪贴板" : "复制失败，请检查原文件"
+            message = GIFPasteboard.write(url, fileOnly:fileOnly) ? (fileOnly ? "已复制 GIF 文件" : "已复制 GIF 数据和文件地址") : "复制失败，请检查原文件"
             return
         }
         do {
@@ -207,6 +248,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         setStatus()
         busy = true
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { permissionHelp(); return }
+        preview?.close(); preview = nil
         restoreWindow = home.isVisible
         if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != getpid() {
             previousApp = current
@@ -220,7 +262,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
                 if self.restoreWindow { self.show() }
                 return
             }
-            self.last = nil
+            self.last = nil; self.gifResult = nil
             self.message = gif ? "准备录制…" : "正在截图…"
             Task { await self.capture(region, gif: gif) }
         }
@@ -238,9 +280,10 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
                 // Keep the monitor in memory only so a crop may grow after selection.
                 target = Region(displayID: region.displayID, frame: region.screen, screen: region.screen, scale: region.scale)
             }
-            let source = try await CaptureSource.make(target, gif: gif, cursor: UserDefaults.standard.bool(forKey: "cursor"))
+            let options = GIFOptions()
+            let source = try await CaptureSource.make(target, gif: gif, cursor: UserDefaults.standard.bool(forKey: "cursor"), options: options)
             if gif {
-                let recorder = Recorder()
+                let recorder = Recorder(options: options)
                 recorder.onStop = { [weak self, weak recorder] reason in
                     guard let self, let recorder, self.recording === recorder else { return }
                     self.endRecording(reason)
@@ -344,8 +387,8 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
         setStatus(" 保存中…")
         Task {
             do {
-                try await recorder.finish(url: url)
-                publishGIF(url, reason: reason)
+                let result = try await recorder.finish(url: url)
+                publishGIF(result, reason: reason)
             } catch { fail(error) }
         }
     }

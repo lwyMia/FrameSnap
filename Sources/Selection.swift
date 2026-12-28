@@ -102,7 +102,7 @@ final class SelectionView: NSView {
         let msg: NSString
         if hasSelection {
             let r = Region(displayID: 0, frame: box, screen: bounds, scale: screen.backingScaleFactor)
-            let (w,h) = r.dimensions(gif: gif)
+            let (w,h) = r.dimensions(gif: gif, edge: GIFOptions().edge)
             let action = UserDefaults.standard.bool(forKey: "quickPNG") ? "松开保存并复制" : "松开编辑"
             msg = "\(w) × \(h) px   ·   \(gif ? "松开开始录制" : action)" as NSString
         } else {

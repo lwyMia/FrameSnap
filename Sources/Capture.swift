@@ -7,7 +7,7 @@ struct CaptureSource {
     let filter: SCContentFilter
     let config: SCStreamConfiguration
 
-    static func make(_ region: Region, gif: Bool, cursor: Bool) async throws -> CaptureSource {
+    static func make(_ region: Region, gif: Bool, cursor: Bool, options: GIFOptions = GIFOptions()) async throws -> CaptureSource {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == region.displayID })
         else { throw SnapError("显示器已断开，请重新框选。") }
@@ -15,10 +15,10 @@ struct CaptureSource {
         let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
         let config = SCStreamConfiguration()
         config.sourceRect = region.source
-        (config.width, config.height) = region.dimensions(gif: gif)
+        (config.width, config.height) = region.dimensions(gif: gif, edge: options.edge)
         config.showsCursor = gif && cursor
         config.capturesAudio = false
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(GIFFrames.fps))
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(options.fps))
         config.queueDepth = 4
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.scalesToFit = true
@@ -40,7 +40,12 @@ struct CaptureSource {
 final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.framesnap.frames", qos: .userInitiated)
     private let context = CIContext(options: [.cacheIntermediates: false])
-    private let frames = GIFFrames()
+    private let frames: GIFFrames
+    private let options: GIFOptions
+    init(options: GIFOptions) {
+        self.options = options
+        frames = GIFFrames(fps: options.fps)
+    }
     private var stream: SCStream?
     private var closed = false
     private var accept = true
@@ -75,16 +80,16 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sen
             }
         }
     }
-    @MainActor func finish(url: URL) async throws {
+    @MainActor func finish(url: URL) async throws -> GIFResult {
         let time = ProcessInfo.processInfo.systemUptime
         queue.async { self.closed = true }
         try? await stream?.stopCapture()
         stream = nil
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<GIFResult, Error>) in
             queue.async {
                 do {
                     try self.frames.write(to: url, ending: time)
-                    c.resume()
+                    c.resume(returning: ShareGIF.make(url, megabytes:self.options.megabytes))
                 } catch { c.resume(throwing: error) }
             }
         }

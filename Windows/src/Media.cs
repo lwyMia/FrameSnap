@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -81,9 +82,8 @@ namespace FrameSnap {
 
     static class Media {
         public const int MaxMs = 20000;
-        public const int FrameMs = 100;
-        public static Size Fit(Size area) {
-            double factor = Math.Min(1.0, 960.0 / Math.Max(area.Width, area.Height));
+        public static Size Fit(Size area, int edge=960) {
+            double factor = Math.Min(1.0, (double)edge / Math.Max(area.Width, area.Height));
             return new Size(Math.Max(1,(int)Math.Round(area.Width*factor)),
                             Math.Max(1,(int)Math.Round(area.Height*factor)));
         }
@@ -132,9 +132,10 @@ namespace FrameSnap {
                 File.Move(temp,path);
             } finally { if (File.Exists(temp)) File.Delete(temp); }
         }
-        public static void Record(Rectangle area, bool pointer, string file, ManualResetEventSlim stop, Stopwatch clock) {
+        public static void Record(Rectangle area, bool pointer, string file, ManualResetEventSlim stop, Stopwatch clock, int fps, int edge) {
             string temp = file+".part";
-            Size size = Fit(area.Size);
+            Size size = Fit(area.Size,edge);
+            int interval=(int)Math.Round(1000.0/fps);
             try {
                 using (FileStream stream = new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 using (GifWriter gif = new GifWriter(stream,size))
@@ -153,7 +154,7 @@ namespace FrameSnap {
                                 gif.Add(scaled, now);
                             }
                         }
-                        next = Math.Max(next+FrameMs, now+FrameMs);
+                        next = Math.Max(next+interval, now+interval);
                         int wait = (int)Math.Max(0,Math.Min(next,MaxMs)-clock.ElapsedMilliseconds);
                         if (stop.Wait(wait)) break;
                     } while (clock.ElapsedMilliseconds < MaxMs);
@@ -162,10 +163,33 @@ namespace FrameSnap {
                 File.Move(temp,file);
             } finally { if(File.Exists(temp)) File.Delete(temp); }
         }
-        // Keep GIF bytes and a file drop; a Bitmap would flatten the animation.
-        public static DataObject ClipboardItem(string path) {
+        public static string Archive(string path) {
+            string zip=Path.Combine(Path.GetDirectoryName(path),Path.GetFileNameWithoutExtension(path)+"-"+Guid.NewGuid().ToString("N").Substring(0,6)+".zip");
+            string temp=zip+".part";
+            try {
+                using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write))
+                using(var archive=new ZipArchive(stream,ZipArchiveMode.Create))
+                using(var entry=archive.CreateEntry(Path.GetFileName(path),CompressionLevel.NoCompression).Open())
+                using(var file=File.OpenRead(path)) file.CopyTo(entry);
+                File.Move(temp,zip);
+                return zip;
+            } finally { if(File.Exists(temp)) File.Delete(temp); }
+        }
+        // File-only mode does not offer a bitmap or any convertible image representation.
+        public static DataObject ClipboardItem(string path,bool fileOnly=false) {
             DataObject data = new DataObject();
             bool gif = Path.GetExtension(path).Equals(".gif",StringComparison.OrdinalIgnoreCase);
+            if (gif) {
+                using(var image=Image.FromFile(path)) {
+                    if(image.RawFormat.Guid!=ImageFormat.Gif.Guid || image.GetFrameCount(FrameDimension.Time)<2)
+                        throw new InvalidDataException("文件不是多帧 GIF。");
+                }
+            }
+            if(fileOnly) {
+                if(!File.Exists(path)) throw new FileNotFoundException("文件已移动或删除。");
+                data.SetData(DataFormats.FileDrop,true,new string[]{path});
+                return data;
+            }
             if (gif) {
                 byte[] bytes = File.ReadAllBytes(path);
                 data.SetData("GIF",false,new MemoryStream(bytes,false));
@@ -177,8 +201,8 @@ namespace FrameSnap {
             data.SetData(DataFormats.FileDrop,true,new string[]{path});
             return data;
         }
-        public static void Copy(string path) {
-            DataObject data = ClipboardItem(path);
+        public static void Copy(string path,bool fileOnly=false) {
+            DataObject data = ClipboardItem(path,fileOnly);
             try { Clipboard.SetDataObject(data,true,8,60); }
             finally {
                 Image bitmap = data.GetData(DataFormats.Bitmap,false) as Image;

@@ -7,12 +7,14 @@ using System.Collections.Generic;
 namespace FrameSnap {
     sealed partial class Selection : Form {
         readonly bool gif,quick;
+        readonly int gifEdge;
         readonly Bitmap frozen;
         Point start;
         Rectangle box;
         bool dragging;
         public Action<Rectangle,Bitmap> Done;
-        public Selection(Rectangle monitor, bool animate,bool fast) {
+        public Selection(Rectangle monitor, bool animate,bool fast,int maxEdge=960) {
+            gifEdge=maxEdge;
             quick=fast;
             gif = animate;
             frozen = Media.Capture(monitor,false);
@@ -61,7 +63,7 @@ namespace FrameSnap {
             string label = (gif ? "录制 GIF" : "区域截图") + "    拖动鼠标框选    ·    Esc 取消";
             if (box.Width>0 && box.Height>0) {
                 using (Pen border = new Pen(Color.White,2)) g.DrawRectangle(border,box);
-                Size target = gif ? Media.Fit(box.Size) : box.Size;
+                Size target = gif ? Media.Fit(box.Size,gifEdge) : box.Size;
                 label = target.Width + " × " + target.Height + " px    ·    " + (gif ? "松开开始录制" : quick ? "松开保存并复制" : "松开编辑");
             }
             Size m = TextRenderer.MeasureText(label,Font);

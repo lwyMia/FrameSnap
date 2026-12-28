@@ -95,3 +95,80 @@ try MainActor.assumeIsolated {
     precondition(document.items.count == 2 && document.items.last!.b.x == 40)
     print("PASS annotated Retina crop, solid cover, undo and redo")
 }
+
+// A sharing copy must keep every timestamp, leave the original unchanged, and
+// offer only a file URL for clients that flatten image representations.
+let shared = ShareGIF.make(saved,megabytes:5)
+guard let small = shared.share else { fatalError("share encode") }
+let compact = try Data(contentsOf:small)
+precondition(compact.starts(with: "GIF89a".utf8))
+precondition((try? Data(contentsOf:saved)) == original)
+let fileItem = try GIFPasteboard.makeItem(file:small,fileOnly:true)
+precondition(fileItem.types == [.fileURL] && fileItem.string(forType:.fileURL) == small.absoluteString)
+precondition(shared.fileOnly(dualShare:false))
+precondition(!shared.fileOnly(dualShare:true))
+let dualItem = try GIFPasteboard.makeItem(file:shared.file, fileOnly:shared.fileOnly(dualShare:true))
+precondition(Set(dualItem.types) == [GIFPasteboard.type, .fileURL])
+precondition(dualItem.data(forType:GIFPasteboard.type) == compact)
+precondition(dualItem.string(forType:.fileURL) == small.absoluteString)
+let uncompressed = ShareGIF.make(saved,megabytes:0)
+precondition(!uncompressed.fileOnly(dualShare:false) && !uncompressed.fileOnly(dualShare:true))
+print("PASS share mode: file only or exact GIF + matching URL on one item, original unchanged")
+let disguised = path.appendingPathComponent("still.gif")
+try png.write(to:disguised)
+precondition((try? GIFPasteboard.makeItem(file:disguised,fileOnly:true)) == nil)
+precondition(ShareGIF.make(saved,megabytes:0).file == saved)
+let fallback = ShareGIF.make(saved,megabytes:5) // never overwrite
+precondition(fallback.share == nil && fallback.fileOnly(dualShare:true) && fallback.file == saved)
+precondition((try? Data(contentsOf:small)) == compact)
+let zip = try GIFPasteboard.archive(small)
+let extract = Process()
+extract.executableURL = URL(fileURLWithPath:"/usr/bin/unzip")
+extract.arguments = ["-p",zip.path]
+let pipe = Pipe()
+extract.standardOutput = pipe
+try extract.run()
+let extracted = pipe.fileHandleForReading.readDataToEndOfFile()
+extract.waitUntilExit()
+precondition(extracted == compact && extract.terminationStatus == 0)
+print("PASS file-only GIF, ZIP round trip, mislabeled PNG rejection, no overwrite")
+
+func checkShare(_ data:Data, frames:Int, ticks:Int) {
+    let s = CGImageSourceCreateWithData(data as CFData,nil)!
+    precondition(CGImageSourceGetCount(s) == frames)
+    let info = CGImageSourceCopyProperties(s,nil) as! [String:Any]
+    let meta = info[kCGImagePropertyGIFDictionary as String] as! [String:Any]
+    precondition(meta[kCGImagePropertyGIFLoopCount as String] as? Int == 0)
+    var total=0
+    for i in 0..<frames {
+        let p = CGImageSourceCopyPropertiesAtIndex(s,i,nil) as! [String:Any]
+        let g = p[kCGImagePropertyGIFDictionary as String] as! [String:Any]
+        total += Int(((g[kCGImagePropertyGIFUnclampedDelayTime as String] as! Double)*100).rounded())
+        precondition(CGImageSourceCreateImageAtIndex(s,i,nil) != nil)
+    }
+    precondition(total == ticks)
+}
+checkShare(compact,frames:12,ticks:200)
+let still = try ShareGIF.compress(path.appendingPathComponent("test-1.gif"),limit:1000000)
+checkShare(still,frames:2,ticks:200)
+let compressedSource = CGImageSourceCreateWithData(compact as CFData,nil)!
+let lastFrame = NSBitmapImageRep(cgImage:CGImageSourceCreateImageAtIndex(compressedSource,11,nil)!)
+precondition(lastFrame.colorAt(x:28,y:70)!.usingColorSpace(.deviceRGB)!.redComponent < 0.3)
+precondition(lastFrame.colorAt(x:160,y:70)!.usingColorSpace(.deviceRGB)!.redComponent > 0.8)
+let noisy = GIFFrames(fps:20)
+let noiseURL = path.appendingPathComponent("noise.gif")
+var random:UInt32=42
+for i in 0..<6 {
+    let raw=ctx.data!.assumingMemoryBound(to:UInt32.self)
+    for k in 0..<(ctx.bytesPerRow*ctx.height/4) {
+        random=random &* 1664525 &+ 1013904223
+        raw[k]=random | 0xff000000
+    }
+    _ = try noisy.append(ctx.makeImage()!,at:Double(i)*0.05)
+}
+try noisy.write(to:noiseURL,ending:0.30)
+let limited=try ShareGIF.compress(noiseURL,limit:30000)
+precondition(limited.count <= 30000)
+checkShare(limited,frames:6,ticks:30)
+precondition(region.dimensions(gif:true,edge:480) == (480,300))
+print("PASS shared palette, delta playback, static frame, loop, 20fps and adaptive size")

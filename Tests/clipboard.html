@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>FrameSnap · GIF 粘贴检测</title>
+<style>
+body{margin:6vh auto;padding:0 5%;max-width:800px;background:#f4f6fc;color:#17254a;font:16px/1.6 system-ui}
+strong{color:#514bb8}h1{margin:.4em 0}p{margin:.5em 0}
+section{background:white;margin:1em 0;padding:1em 1.4em;border-radius:16px;border:1px solid #dddff2;overflow-wrap:anywhere}
+img{display:block;max-width:100%;max-height:260px;margin:1em auto}
+button{font:inherit;background:#514bb8;color:white;border:none;border-radius:9px;padding:.4em 1em;cursor:pointer}
+</style>
+<strong>FrameSnap / 本地检测</strong>
+<h1>浏览器收到的 GIF</h1>
+<p>点击页面空白处，按 ⌘ V 或 Ctrl V。分别粘贴「仅文件」和「双格式」，比较两次结果。</p>
+<p>仅在本页处理，不上传。只显示最近两次粘贴，刷新即可清除。</p>
+<button id="clear">清除结果</button>
+<main aria-live="polite"></main>
+<script>
+const main = document.querySelector('main');
+let index = 0;
+function removeCard(card) {
+  for (const image of card.querySelectorAll('img')) URL.revokeObjectURL(image.src);
+  card.remove();
+}
+document.querySelector('#clear').onclick = () => {
+  while (main.lastChild) removeCard(main.lastChild);
+  index = 0;
+};
+function line(card, text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  card.append(p);
+}
+async function inspect(card, file) {
+  line(card, [file.name, file.type || '未知类型', file.size + ' 字节'].join(' · '));
+  if (!/^image\/(gif|png|jpeg|webp)$/.test(file.type)) return;
+  const image = new Image();
+  image.alt = '粘贴的图像';
+  image.onload = () => line(card, image.naturalWidth + ' × ' + image.naturalHeight);
+  image.onerror = () => line(card, '无法显示图片');
+  image.src = URL.createObjectURL(file);
+  card.append(image);
+  const data = await file.arrayBuffer();
+  if (crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    line(card, 'SHA-256 ' + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,'0')).join(''));
+  }
+  if (file.type !== 'image/gif') return;
+  if (!window.ImageDecoder) return line(card, '此浏览器不支持帧数检测，请观察预览。');
+  const decoder = new ImageDecoder({data, type: file.type});
+  try {
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const track = decoder.tracks.selectedTrack;
+    line(card, track.frameCount + ' 帧 · ' + (track.animated ? '动画' : '单帧'));
+  } finally { decoder.close(); }
+}
+document.addEventListener('paste', e => {
+  e.preventDefault();
+  const data = e.clipboardData;
+  const card = document.createElement('section');
+  main.prepend(card);
+  if (main.children.length > 2) removeCard(main.lastChild);
+  line(card, '第 ' + (++index) + ' 次 · 文件数 ' + data.files.length + ' · ' + Array.from(data.items, i => i.kind + '/' + i.type).join('、'));
+  for (const file of data.files) {
+    const group = document.createElement('div');
+    card.append(group);
+    inspect(group, file).catch(() => line(group, '无法读取文件或解码帧，请检查浏览器支持。'));
+  }
+});
+</script>
+</html>

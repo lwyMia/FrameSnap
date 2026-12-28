@@ -3,6 +3,10 @@ import SwiftUI
 struct Home: View {
     @ObservedObject var app: Controller
     @AppStorage("cursor") private var cursor = true
+    @AppStorage("gifDualShare") private var dualShare = false
+    @AppStorage("gifTarget") private var target = 5
+    @AppStorage("gifFPS") private var fps = 10
+    @AppStorage("gifEdge") private var edge = 960
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -31,8 +35,18 @@ struct Home: View {
             HStack {
                 Toggle("GIF 显示鼠标", isOn: $cursor).toggleStyle(.switch).controlSize(.small)
                 Spacer()
-                Text("10 帧/秒 · 最长 20 秒").foregroundStyle(.secondary)
+                Text("\(fps) 帧/秒 · \(edge) px · 最长 20 秒").foregroundStyle(.secondary)
             }
+            Picker("GIF 分享", selection:$target) {
+                Text("微信 · 1 MB").tag(1)
+                Text("微信 · 5 MB").tag(5)
+                Text("微信 · 10 MB").tag(10)
+                Text("原件").tag(0)
+            }.pickerStyle(.menu).disabled(app.busy)
+            .help("分享模式会保留原件，另存压缩版。原件模式始终复制动图数据和文件地址。")
+            Toggle("分享版同时复制 GIF 数据和文件地址", isOn: $dualShare)
+                .toggleStyle(.checkbox).disabled(app.busy || target == 0)
+                .help("关闭时只复制文件，适合微信。开启后部分应用可能只显示静态缩略图。")
             Divider()
             HStack(spacing: 10) {
                 Image(systemName: app.last == nil ? "info.circle" : "checkmark.circle.fill")
@@ -40,7 +54,19 @@ struct Home: View {
                 Text(app.message).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 if let url = app.last {
-                    Button("复制") { app.copyFile(url) }
+                    if let result = app.gifResult {
+                        Button("预览") { app.previewGIF() }
+                        Menu("复制") {
+                            Button("复制 GIF 文件") { app.copyFile(url, fileOnly:true) }
+                            Button("双格式复制（GIF 数据和文件地址）") { app.copyFile(url) }
+                            Button("复制 ZIP（需解压）") { app.copyArchive(url) }
+                            Button("复制原件") { app.copyFile(result.original) }
+                            Divider()
+                            Button("在访达中查看原件") { NSWorkspace.shared.activateFileViewerSelecting([result.original]) }
+                        }.fixedSize().disabled(app.busy)
+                    } else {
+                        Button("复制") { app.copyFile(url) }
+                    }
                     Button("查看") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
             }.frame(minHeight: 34)

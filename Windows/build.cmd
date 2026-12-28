@@ -8,7 +8,7 @@ if not exist "%CSC%" (
   exit /b 1
 )
 if not exist "bin" mkdir "bin" || exit /b 1
-"%CSC%" /nologo /noconfig /langversion:5 /codepage:65001 /target:winexe /platform:anycpu /optimize+ /reference:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll /win32icon:FrameSnap.ico /win32manifest:FrameSnap.manifest /out:bin\FrameSnap.exe src\*.cs
+"%CSC%" /nologo /noconfig /langversion:5 /codepage:65001 /target:winexe /platform:anycpu /optimize+ /reference:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.IO.Compression.dll /win32icon:FrameSnap.ico /win32manifest:FrameSnap.manifest /out:bin\FrameSnap.exe src\*.cs
 if errorlevel 1 exit /b 1
 set "TEST=%TEMP%\FrameSnapTest-%RANDOM%-%RANDOM%"
 mkdir "%TEST%" || exit /b 1

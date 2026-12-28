@@ -84,6 +84,8 @@ final class HotKeys {
 struct ShortcutSettings: View {
     @ObservedObject var app: Controller
     @AppStorage("quickPNG") private var quick = false
+    @AppStorage("gifFPS") private var fps = 10
+    @AppStorage("gifEdge") private var edge = 960
     @State private var monitor: Any?
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -105,6 +107,15 @@ struct ShortcutSettings: View {
             Divider()
             Toggle("快速截图，松开后直接保存并复制", isOn: $quick)
             Text("标准模式下按 Return 或双击选区完成，Esc 取消。").font(.callout)
+            Divider()
+            Text("GIF 录制").font(.headline)
+            Picker("目标帧率", selection:$fps) {
+                ForEach([5,10,15,20],id:\.self) { Text("\($0) fps").tag($0) }
+            }.pickerStyle(.segmented)
+            Picker("最长边", selection:$edge) {
+                ForEach([480,720,960],id:\.self) { Text("\($0) px").tag($0) }
+            }.pickerStyle(.segmented)
+            Text("主窗口可设置分享版大小。原件保留录制分辨率。").font(.callout)
             HStack { Spacer(); Button("完成") { app.settingsOpen = false } }
         }
         .padding(22).frame(width: 430)

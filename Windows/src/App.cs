@@ -12,8 +12,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("FrameSnap")]
 [assembly: AssemblyProduct("FrameSnap")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace FrameSnap {
     static class Program {
@@ -102,7 +102,12 @@ namespace FrameSnap {
         readonly List<Selection> overlays = new List<Selection>();
         readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameSnap","settings.txt");
         string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),"FrameSnap");
-        string last;
+        readonly CheckBox dualShare=new CheckBox();
+        readonly ComboBox target=new ComboBox(), fps=new ComboBox(), edge=new ComboBox();
+        readonly Button preview=new Button(), more=new Button();
+        static readonly int[] Limits={1,5,10,0}, Rates={5,10,15,20}, Edges={480,720,960};
+        string last, original;
+        bool asFile, shareFailed;
         bool quitting,restore,quick,ready;
         Preferences preferences;
         readonly Shortcut[] shortcuts={new Shortcut(1,Keys.A),new Shortcut(2,Keys.G)};
@@ -112,11 +117,11 @@ namespace FrameSnap {
 
         public Home() {
             SuspendLayout();
-            Text="帧取 · FrameSnap 1.1.0";
+            Text="帧取 · FrameSnap 1.2.0";
             Font=new Font("Microsoft YaHei UI",9);
             Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             StartPosition=FormStartPosition.CenterScreen; FormBorderStyle=FormBorderStyle.FixedSingle;
-            MaximizeBox=false; BackColor=Color.White; ClientSize=new Size(472,345);
+            MaximizeBox=false; BackColor=Color.White; ClientSize=new Size(472,437);
             AutoScaleDimensions=new SizeF(96,96); AutoScaleMode=AutoScaleMode.Dpi;
             Add(new PictureBox{Image=Icon.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom},24,20,36,36);
             Add(new Label{Text="帧取",Font=new Font(Font.FontFamily,16,FontStyle.Bold)},70,20,71,38);
@@ -127,17 +132,27 @@ namespace FrameSnap {
             png.Click+=delegate { Start(false); }; gif.Click+=delegate { Start(true); };
             pointer.Text="GIF 显示鼠标"; pointer.Checked=true;
             Add(pointer,25,204,162,33);
-            Add(new Label{Text="10 帧 / 秒   ·   最长 20 秒",TextAlign=ContentAlignment.MiddleRight,ForeColor=Color.DimGray},190,204,258,33);
+            Add(new Label{Text="最长 20 秒",TextAlign=ContentAlignment.MiddleRight,ForeColor=Color.DimGray},190,204,258,33);
+            AddChoice(target,"GIF 分享",24,173,new string[]{"微信 · 1 MB","微信 · 5 MB","微信 · 10 MB","原件"},1);
+            AddChoice(fps,"帧率",209,114,new string[]{"5 fps","10 fps","15 fps","20 fps"},1);
+            AddChoice(edge,"最长边",335,113,new string[]{"480 px","720 px","960 px"},2);
+            dualShare.Text="分享版同时复制 GIF 数据和文件地址（微信建议关闭）";
+            Add(dualShare,24,292,424,25);
+            target.SelectedIndexChanged+=delegate { dualShare.Enabled=Limits[target.SelectedIndex]>0; };
             message.Text="关闭窗口后仍可用全局快捷键"; message.TextAlign=ContentAlignment.MiddleLeft;
-            message.ForeColor=Color.FromArgb(59,71,104); Add(message,24,241,280,42);
-            SetButton(copy,"复制",310,247,65,31,delegate { CopyLast(); });
-            SetButton(reveal,"查看",383,247,65,31,delegate { Reveal(); });
+            message.ForeColor=Color.FromArgb(59,71,104); Add(message,24,317,188,52);
+            SetButton(preview,"预览",214,327,55,32,delegate { Preview(); });
+            SetButton(copy,"复制",274,327,55,32,delegate { CopyLast(); });
+            SetButton(reveal,"查看",334,327,55,32,delegate { Reveal(); });
+            SetButton(more,"更多",394,327,55,32,delegate { More(); });
+            preview.Enabled=more.Enabled=false;
             copy.Enabled=reveal.Enabled=false;
             LoadSettings(); ready=true; if(IsHandleCreated) RegisterAll();
+            dualShare.CheckedChanged+=delegate { SaveSettings(); };
             pointer.CheckedChanged+=delegate { SaveSettings(); };
             location.Text=folder; location.AutoEllipsis=true; location.ForeColor=Color.DimGray;
-            location.TextAlign=ContentAlignment.MiddleLeft; Add(location,24,289,306,32);
-            SetButton(new Button(),"更改位置",344,290,104,31,delegate { ChangeFolder(); });
+            location.TextAlign=ContentAlignment.MiddleLeft; Add(location,24,381,306,32);
+            SetButton(new Button(),"更改位置",344,382,104,31,delegate { ChangeFolder(); });
             tray.Icon=Icon; tray.Text="帧取 · FrameSnap";
             tray.MouseClick+=delegate(object sender, MouseEventArgs e) { if(e.Button==MouseButtons.Left) { if(phase==Phase.Recording) Stop(); else ShowHome(); } };
             menu.Items.Add("打开帧取",null,delegate {ShowHome();});
@@ -166,10 +181,27 @@ namespace FrameSnap {
             b.Text=title; b.FlatStyle=FlatStyle.Flat; b.FlatAppearance.BorderColor=Color.FromArgb(217,222,235);
             b.Cursor=Cursors.Hand; b.Click+=action; Add(b,x,y,w,h);
         }
+        void AddChoice(ComboBox box,string name,int x,int w,string[] labels,int selected) {
+            Add(new Label{Text=name,ForeColor=Color.DimGray},x,238,w,21);
+            box.AccessibleName=name; box.DropDownStyle=ComboBoxStyle.DropDownList;
+            box.Items.AddRange(labels); box.SelectedIndex=selected;
+            box.SelectedIndexChanged+=delegate {if(ready) SaveSettings();};
+            Add(box,x,260,w,30);
+        }
+        static void RestoreChoice(ComboBox box,int[] values,string value) {
+            int n;
+            if(int.TryParse(value,out n) && Array.IndexOf(values,n)>=0) box.SelectedIndex=Array.IndexOf(values,n);
+        }
         void LoadSettings() {
             try {
                 if(!File.Exists(config)) return;
                 string[] lines=File.ReadAllLines(config);
+                if(lines.Length>=11) dualShare.Checked=lines[10]=="1";
+                if(lines.Length>=10) {
+                    RestoreChoice(target,Limits,lines[7]);
+                    RestoreChoice(fps,Rates,lines[8]);
+                    RestoreChoice(edge,Edges,lines[9]);
+                }
                 if(lines.Length>=7) {
                     int c,sz;
                     if(int.TryParse(lines[5],out c) && c>=0 && c<6) Selection.LastColor=c;
@@ -189,7 +221,9 @@ namespace FrameSnap {
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
                 File.WriteAllLines(config,new string[]{folder,pointer.Checked?"1":"0",quick?"1":"0",
                     ((int)shortcuts[0].Value).ToString(),((int)shortcuts[1].Value).ToString(),
-                    Selection.LastColor.ToString(),Selection.LastFont.ToString()});
+                    Selection.LastColor.ToString(),Selection.LastFont.ToString(),
+                    Limits[target.SelectedIndex].ToString(),Rates[fps.SelectedIndex].ToString(),Edges[edge.SelectedIndex].ToString(),
+                    dualShare.Checked?"1":"0"});
             } catch(Exception ex) { Warn(ex); }
         }
         void ChangeFolder() {
@@ -287,7 +321,7 @@ namespace FrameSnap {
                 if(IsDisposed) return;
                 Selection active=null;
                 foreach(Screen screen in Screen.AllScreens) {
-                    Selection s=new Selection(screen.Bounds,animate,quick);
+                    Selection s=new Selection(screen.Bounds,animate,quick,Edges[edge.SelectedIndex]);
                     overlays.Add(s);
                     s.Editing=delegate { foreach(Selection other in overlays) if(other!=s) other.Hide(); };
                     s.Done=delegate(Rectangle r,Bitmap b) { Selected(r,b,animate); };
@@ -306,6 +340,9 @@ namespace FrameSnap {
             if(region.IsEmpty) { phase=Phase.Idle; if(restore) ShowHome(); return; }
             try {
                 string path=Media.PathFor(folder,animate);
+                string recorded=path;
+                int limit=animate ? Limits[target.SelectedIndex] : 0;
+                bool failed=false;
                 if(animate) {
                     await Task.Delay(140);
                     if(IsDisposed) return;
@@ -316,15 +353,25 @@ namespace FrameSnap {
                     clock=Stopwatch.StartNew();
                     phase=Phase.Recording;
                     tray.Text="帧取 · 录制中 · 单击停止"; timer.Start();
-                    await Task.Run(delegate { Media.Record(region,mouse,path,stop,clock); });
+                    int rate=Rates[fps.SelectedIndex], pixels=Edges[edge.SelectedIndex];
+                    await Task.Run(delegate { Media.Record(region,mouse,recorded,stop,clock,rate,pixels); });
+                    phase=Phase.Saving;
                     ResetRecording();
+                    if(limit>0) {
+                        tray.Text="帧取 · 正在压缩 GIF";
+                        try { path=await Task.Run(delegate { return ShareGif.Create(recorded,limit); }); }
+                        catch(Exception) { path=recorded; failed=true; }
+                        tray.Text="帧取 · FrameSnap";
+                    }
                 } else {
                     phase=Phase.Saving;
                     if(!quick) SaveSettings();
                     await Task.Run(delegate {Media.SavePng(photo,path);});
                 }
                 if (IsDisposed) return;
-                phase=Phase.Idle; last=path; copy.Enabled=reveal.Enabled=true;
+                phase=Phase.Idle; last=path; original=recorded; asFile=limit>0 && (failed || !dualShare.Checked); shareFailed=failed;
+                preview.Enabled=more.Enabled=animate;
+                copy.Enabled=reveal.Enabled=true;
                 CopyLast();
             } catch(Exception ex) { Failed(ex); }
             finally { if(photo!=null) photo.Dispose(); }
@@ -342,10 +389,45 @@ namespace FrameSnap {
             if(IsDisposed) return;
             ResetRecording(); phase=Phase.Idle; ShowHome(); Warn(ex);
         }
+        static string SizeLabel(string path) {
+            long bytes=new FileInfo(path).Length;
+            return bytes<1000000 ? (bytes/1000.0).ToString("0.0")+" KB" : (bytes/1000000.0).ToString("0.00")+" MB";
+        }
+        void Preview() {
+            try {
+                using(var image=Image.FromFile(last))
+                using(var dialog=new Form())
+                using(var box=new PictureBox()) {
+                    int[] ticks=ShareGif.Delays(image);
+                    image.SelectActiveFrame(System.Drawing.Imaging.FrameDimension.Time,0);
+                    int total=0; foreach(int t in ticks) total+=t;
+                    dialog.Text="GIF · "+SizeLabel(last)+" · "+ticks.Length+" 帧 · "+(total/100.0).ToString("0.00")+" 秒";
+                    dialog.ClientSize=new Size(640,400); dialog.StartPosition=FormStartPosition.CenterParent;
+                    box.Dock=DockStyle.Fill; box.SizeMode=PictureBoxSizeMode.Zoom; box.Image=image;
+                    dialog.Controls.Add(box); dialog.ShowDialog(this);
+                }
+            } catch(Exception ex) {Warn(ex);}
+        }
+        void More() {
+            var options=new ContextMenuStrip();
+            options.Items.Add("复制 GIF 文件",null,delegate {CopyOther(last,true,false);});
+            options.Items.Add("双格式复制（GIF 数据和文件地址）",null,delegate {CopyOther(last,false,false);});
+            options.Items.Add("复制原件",null,delegate {CopyOther(original,false,false);});
+            options.Items.Add("复制 ZIP（需解压）",null,delegate {CopyOther(last,true,true);});
+            options.Closed+=delegate { BeginInvoke((Action)delegate {options.Dispose();}); };
+            options.Show(more,new Point(0,more.Height));
+        }
+        void CopyOther(string file,bool fileOnly,bool zip) {
+            try {
+                Media.Copy(zip ? Media.Archive(file) : file,fileOnly);
+                message.Text=zip ? "已复制 ZIP，解压后播放" : (fileOnly ? "已复制 GIF 文件" : "已复制 GIF 数据和文件地址");
+            } catch(Exception ex) {Warn(ex);}
+        }
         void CopyLast() {
             try {
-                Media.Copy(last);
-                message.Text=(last.EndsWith(".gif")?"GIF":"截图")+" 已保存并复制";
+                Media.Copy(last,asFile);
+                message.Text=shareFailed ? "压缩失败，已复制原件文件" :
+                    (asFile ? "已复制分享文件 · "+SizeLabel(last) : (last.EndsWith(".gif") ? "GIF 已双格式复制" : "截图已保存并复制"));
                 if(!Visible) Notify(message.Text+"，按 Ctrl + V 粘贴");
             } catch(Exception ex) {
                 message.Text="文件已保存，复制失败，请重试";
